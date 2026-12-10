@@ -1,0 +1,46 @@
+# Motion Detection
+
+FastAPI app.
+
+## Run
+
+    cd fastAPI
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+    uvicorn app.main:app --reload
+
+Docs: http://127.0.0.1:8000/docs
+
+## Motion detection
+
+    curl -F file=@video.mp4 "http://127.0.0.1:8000/detect-motion?min_area=500&sample_every=1"
+
+Uploads a video and returns the frames where motion was found, with bounding boxes.
+Uses OpenCV MOG2 background subtraction. The first frame is used to initialize the model.
+
+## Live camera motion detection
+
+    curl -X POST "http://127.0.0.1:8000/live/start?camera=0&min_area=500"
+    curl http://127.0.0.1:8000/live/status
+    # open http://127.0.0.1:8000/live/stream in a browser for the annotated video
+    curl -X POST http://127.0.0.1:8000/live/stop
+
+`camera` is the OpenCV device index (0 = /dev/video0).
+
+## Live classification (PyTorch)
+
+Frames from the live camera are classified with a pretrained MobileNetV3-Large
+(ImageNet, 1000 classes) from torchvision. The top 3 predictions appear in
+`/live/status` and the top label is drawn on `/live/stream`.
+
+    curl -X POST "http://127.0.0.1:8000/live/start?classify=motion&classify_interval=1.0"
+
+- `classify`: `motion` (default, only frames with motion), `always`, or `off`
+- `classify_interval`: minimum seconds between classifications
+
+Install PyTorch CPU wheels with:
+
+    pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+
+Weights (~22 MB) download on first use to `~/.cache/torch/hub/checkpoints/`.
