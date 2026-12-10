@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import {
   type ClassifyMode,
   type LiveStatus,
+  type DrowsyEvent,
   getLiveStatus,
+  liveEventsUrl,
   liveStreamUrl,
   startLive,
   stopLive,
@@ -21,6 +23,12 @@ export default function LivePanel() {
   const [minArea, setMinArea] = useState(500)
   const [classify, setClassify] = useState<ClassifyMode>('motion')
   const [classifyInterval, setClassifyInterval] = useState(1)
+  const [drowsiness, setDrowsiness] = useState(true)
+  const [dozeSeconds, setDozeSeconds] = useState(2)
+
+  // Set by server-sent "drowsy" events, cleared by "awake".
+  const [drowsySince, setDrowsySince] = useState<number | null>(null)
+  const [sseConnected, setSseConnected] = useState(false)
 
   const running = status?.running ?? false
 
@@ -38,6 +46,8 @@ export default function LivePanel() {
             if (s.min_area != null) setMinArea(s.min_area)
             if (s.classify != null) setClassify(s.classify)
             if (s.classify_interval != null) setClassifyInterval(s.classify_interval)
+            if (s.drowsiness != null) setDrowsiness(s.drowsiness)
+            if (s.doze_seconds != null) setDozeSeconds(s.doze_seconds)
           }
         })
         .catch((e: Error) => !cancelled && setError(e.message))
@@ -50,11 +60,32 @@ export default function LivePanel() {
     }
   }, [running])
 
+  // One SSE connection for the page's lifetime; EventSource reconnects by itself.
+  useEffect(() => {
+    const es = new EventSource(liveEventsUrl)
+    es.onopen = () => setSseConnected(true)
+    es.onerror = () => setSseConnected(false)
+    es.addEventListener('state', (e) => {
+      const s = JSON.parse((e as MessageEvent).data) as { drowsy: boolean }
+      setDrowsySince(s.drowsy ? Date.now() / 1000 : null)
+    })
+    es.addEventListener('drowsy', (e) => {
+      const ev = JSON.parse((e as MessageEvent).data) as DrowsyEvent
+      setDrowsySince(ev.time - ev.eyes_closed_s)
+    })
+    es.addEventListener('awake', () => setDrowsySince(null))
+    return () => es.close()
+  }, [])
+
+  const showDrowsy = running && drowsySince != null
+
   async function onStart() {
     setBusy(true)
     setError(null)
     try {
-      setStatus(await startLive({ camera, minArea, classify, classifyInterval }))
+      setStatus(
+        await startLive({ camera, minArea, classify, classifyInterval, drowsiness, dozeSeconds }),
+      )
       setStreamNonce(Date.now())
     } catch (e) {
       setError((e as Error).message)
@@ -105,6 +136,17 @@ export default function LivePanel() {
             disabled={running || classify === 'off'}
             onChange={(e) => setClassifyInterval(Number(e.target.value))} />
         </label>
+        <label className="check">
+          <input type="checkbox" checked={drowsiness} disabled={running}
+            onChange={(e) => setDrowsiness(e.target.checked)} />
+          Doze warning
+        </label>
+        <label>
+          Doze after (s)
+          <input type="number" min={0.5} step={0.5} value={dozeSeconds}
+            disabled={running || !drowsiness}
+            onChange={(e) => setDozeSeconds(Number(e.target.value))} />
+        </label>
         {running ? (
           <button onClick={onStop} disabled={busy}>Stop</button>
         ) : (
@@ -114,6 +156,15 @@ export default function LivePanel() {
 
       {error && <p className="error">{error}</p>}
       {status?.error && <p className="error">{status.error}</p>}
+
+      {showDrowsy && (
+        <div className="drowsy-alert" role="alert">
+          <strong>⚠ Wake up!</strong> The person appears to be dozing off
+          {drowsySince != null &&
+            ` (eyes closed since ${new Date(drowsySince * 1000).toLocaleTimeString()})`}
+          .
+        </div>
+      )}
 
       <div className="feed">
         {running ? (
@@ -129,6 +180,17 @@ export default function LivePanel() {
             {status.motion ? 'Motion' : 'No motion'}
           </span>
           <span>Frames: {status.frames_processed}</span>
+          {status.drowsiness && (
+            <span>
+              Eyes:{' '}
+              {status.eyes_open == null
+                ? 'no face'
+                : status.eyes_open
+                  ? 'open'
+                  : `closed ${status.eyes_closed_s.toFixed(1)}s`}
+            </span>
+          )}
+          {!sseConnected && <span className="error-text">Event stream disconnected</span>}
           {status.last_motion_at && (
             <span>Last motion: {new Date(status.last_motion_at * 1000).toLocaleTimeString()}</span>
           )}

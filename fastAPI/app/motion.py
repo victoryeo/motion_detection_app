@@ -1,9 +1,11 @@
 import threading
 import time
+from collections import deque
 
 import cv2
 
 from app.classifier import get_classifier
+from app.drowsiness import DrowsinessDetector
 
 
 class MotionDetector:
@@ -78,10 +80,15 @@ class LiveMotionMonitor:
     """Reads frames from an attached camera in a background thread and runs
     motion detection on each one. Optionally classifies frames with a PyTorch
     model in a second thread so inference never stalls the camera loop.
+    Optionally watches for a dozing person (eyes closed) on every frame and
+    publishes "drowsy" / "awake" events for server-sent events.
     Keeps the latest annotated JPEG and status."""
 
     def __init__(self):
         self._lock = threading.Lock()
+        # Events survive restarts so ids keep increasing for SSE clients.
+        self._events = deque(maxlen=100)
+        self._event_seq = 0
         self._thread = None
         self._cls_thread = None
         self._stop = threading.Event()
@@ -93,6 +100,11 @@ class LiveMotionMonitor:
         self.min_area = None
         self.classify = None
         self.classify_interval = None
+        self.drowsiness = None
+        self.doze_seconds = None
+        self.drowsy = False
+        self.eyes_open = None
+        self.eyes_closed_s = 0.0
         self.error = None
         self.frame_count = 0
         self.motion = False
@@ -108,8 +120,10 @@ class LiveMotionMonitor:
         return self._thread is not None and self._thread.is_alive()
 
     def start(self, camera: int = 0, min_area: int = 500, classify: str = "motion",
-              classify_interval: float = 1.0) -> None:
-        """classify: "off", "motion" (only frames with motion) or "always"."""
+              classify_interval: float = 1.0, drowsiness: bool = True,
+              doze_seconds: float = 2.0) -> None:
+        """classify: "off", "motion" (only frames with motion) or "always".
+        drowsiness: watch for closed eyes lasting `doze_seconds`."""
         if classify not in ("off", "motion", "always"):
             raise ValueError("classify must be 'off', 'motion' or 'always'")
         with self._lock:
@@ -118,6 +132,7 @@ class LiveMotionMonitor:
             classifier = None
             if classify != "off":
                 classifier = get_classifier()
+            drowsy_detector = DrowsinessDetector(doze_seconds) if drowsiness else None
             cap = cv2.VideoCapture(camera)
             if not cap.isOpened():
                 raise ValueError(f"Could not open camera {camera}")
@@ -126,10 +141,13 @@ class LiveMotionMonitor:
             self.min_area = min_area
             self.classify = classify
             self.classify_interval = classify_interval
+            self.drowsiness = drowsiness
+            self.doze_seconds = doze_seconds
             self._stop.clear()
             self._cls_wake.clear()
             self._thread = threading.Thread(
-                target=self._run, args=(cap, MotionDetector(min_area)), daemon=True
+                target=self._run, args=(cap, MotionDetector(min_area), drowsy_detector),
+                daemon=True,
             )
             self._thread.start()
             if classifier is not None:
@@ -147,8 +165,25 @@ class LiveMotionMonitor:
                 t.join(timeout=5)
         self._thread = None
         self._cls_thread = None
+        if self.drowsy:
+            self.drowsy = False
+            self._emit("awake", reason="stopped")
 
-    def _run(self, cap, detector: MotionDetector) -> None:
+    def _emit(self, kind: str, **data) -> None:
+        with self._lock:
+            self._event_seq += 1
+            self._events.append({"id": self._event_seq, "type": kind, "time": time.time(), **data})
+
+    def events_after(self, event_id: int) -> list[dict]:
+        with self._lock:
+            return [e for e in self._events if e["id"] > event_id]
+
+    @property
+    def last_event_id(self) -> int:
+        with self._lock:
+            return self._event_seq
+
+    def _run(self, cap, detector: MotionDetector, drowsy_detector=None) -> None:
         try:
             while not self._stop.is_set():
                 ok, frame = cap.read()
@@ -160,6 +195,15 @@ class LiveMotionMonitor:
                     with self._lock:
                         self._pending_frame = frame.copy()
                     self._cls_wake.set()
+
+                if drowsy_detector is not None:
+                    try:
+                        d = drowsy_detector.update(frame)
+                    except Exception as e:  # keep the camera loop alive
+                        self.error = f"Drowsiness check failed: {e}"
+                        drowsy_detector = None
+                    else:
+                        self._apply_drowsiness(frame, d)
 
                 for x, y, w, h in boxes:
                     cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 0, 255), 2)
@@ -184,6 +228,26 @@ class LiveMotionMonitor:
         finally:
             cap.release()
             self._cls_wake.set()
+
+    def _apply_drowsiness(self, frame, d: dict) -> None:
+        """Record drowsiness state, emit events on change, annotate the frame."""
+        with self._lock:
+            self.drowsy = d["drowsy"]
+            self.eyes_open = d["eyes_open"]
+            self.eyes_closed_s = d["eyes_closed_s"]
+        if d["changed"] == "drowsy":
+            self._emit("drowsy", eyes_closed_s=d["eyes_closed_s"])
+        elif d["changed"] == "awake":
+            self._emit("awake", reason="eyes_open" if d["face"] else "no_face")
+
+        colour = (0, 0, 255) if d["drowsy"] else (0, 255, 0) if d["eyes_open"] else (0, 200, 255)
+        for x, y, w, h in d["eye_regions"]:
+            cv2.rectangle(frame, (x, y), (x + w, y + h), colour, 1)
+        if d["drowsy"]:
+            h, w = frame.shape[:2]
+            cv2.rectangle(frame, (0, 0), (w - 1, h - 1), (0, 0, 255), 8)
+            cv2.putText(frame, "DROWSY!", (w // 2 - 90, 50), cv2.FONT_HERSHEY_SIMPLEX,
+                        1.4, (0, 0, 255), 3)
 
     def _run_classifier(self, classifier, interval: float) -> None:
         while not self._stop.is_set():
@@ -215,6 +279,11 @@ class LiveMotionMonitor:
                 "min_area": self.min_area,
                 "classify": self.classify,
                 "classify_interval": self.classify_interval,
+                "drowsiness": self.drowsiness,
+                "doze_seconds": self.doze_seconds,
+                "drowsy": self.drowsy,
+                "eyes_open": self.eyes_open,
+                "eyes_closed_s": self.eyes_closed_s,
                 "frames_processed": self.frame_count,
                 "motion": self.motion,
                 "boxes": _box_dicts(self.boxes),

@@ -1,10 +1,11 @@
 import asyncio
+import json
 import os
 import tempfile
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
 from app.motion import LiveMotionMonitor, detect_motion
@@ -60,10 +61,15 @@ def live_start(
     classify_interval: float = Query(
         1.0, ge=0.0, description="Minimum seconds between classifications"
     ),
+    drowsiness: bool = Query(True, description="Warn when the person's eyes stay closed"),
+    doze_seconds: float = Query(
+        2.0, gt=0.0, description="Seconds of closed eyes before a drowsy event"
+    ),
 ):
     try:
         monitor.start(camera=camera, min_area=min_area, classify=classify,
-                      classify_interval=classify_interval)
+                      classify_interval=classify_interval, drowsiness=drowsiness,
+                      doze_seconds=doze_seconds)
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
@@ -98,3 +104,41 @@ async def live_stream():
             await asyncio.sleep(0.03)
 
     return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.get("/live/events")
+async def live_events(request: Request, last_event_id: int | None = Header(None)):
+    """Server-sent events: "drowsy" when the person dozes off, "awake" when it ends.
+
+    A "state" event with the current drowsy flag is sent first. Browsers resend
+    Last-Event-ID on reconnect, so missed events are replayed.
+    """
+
+    async def stream():
+        cursor = last_event_id if last_event_id is not None else monitor.last_event_id
+        status = monitor.status()
+        yield _sse("state", {"running": status["running"], "drowsy": status["drowsy"]})
+        idle = 0.0
+        while not await request.is_disconnected():
+            events = monitor.events_after(cursor)
+            for event in events:
+                cursor = event["id"]
+                yield _sse(event["type"], event, event_id=event["id"])
+            if events:
+                idle = 0.0
+            elif idle >= 15:
+                yield ": keep-alive\n\n"  # stops proxies from closing an idle stream
+                idle = 0.0
+            await asyncio.sleep(0.2)
+            idle += 0.2
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _sse(event: str, data: dict, event_id: int | None = None) -> str:
+    head = f"id: {event_id}\n" if event_id is not None else ""
+    return f"{head}event: {event}\ndata: {json.dumps(data)}\n\n"

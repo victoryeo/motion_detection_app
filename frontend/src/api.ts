@@ -11,6 +11,11 @@ export type LiveStatus = {
   min_area: number | null
   classify: ClassifyMode | null
   classify_interval: number | null
+  drowsiness: boolean | null
+  doze_seconds: number | null
+  drowsy: boolean
+  eyes_open: boolean | null
+  eyes_closed_s: number
   frames_processed: number
   motion: boolean
   boxes: Box[]
@@ -52,17 +57,26 @@ export function startLive(opts: {
   minArea: number
   classify: ClassifyMode
   classifyInterval: number
+  drowsiness: boolean
+  dozeSeconds: number
 }) {
   const q = new URLSearchParams({
     camera: String(opts.camera),
     min_area: String(opts.minArea),
     classify: opts.classify,
     classify_interval: String(opts.classifyInterval),
+    drowsiness: String(opts.drowsiness),
+    doze_seconds: String(opts.dozeSeconds),
   })
   return request<LiveStatus>(`/live/start?${q}`, { method: 'POST' })
 }
 
 export const stopLive = () => request<LiveStatus>('/live/stop', { method: 'POST' })
+
+// Server-sent events: "state" on connect, then "drowsy" / "awake".
+export const liveEventsUrl = `${API}/live/events`
+
+export type DrowsyEvent = { id: number; type: 'drowsy'; time: number; eyes_closed_s: number }
 
 export const liveStreamUrl = (nonce: number) => `${API}/live/stream?n=${nonce}`
 

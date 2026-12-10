@@ -176,3 +176,32 @@ tr.clickable {
 tr.clickable:hover {
   background: var(--border);
 }
+
+.controls label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 8px;
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.drowsy-alert {
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 1.05rem;
+  animation: pulse 1s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.7;
+  }
+}
+
+.error-text {
+  color: var(--danger);
+}

@@ -19,14 +19,27 @@ class FaceDetector:
             str(model_path), "", (320, 320), score_threshold=score_threshold
         )
 
-    def detect(self, frame) -> list[float]:
+    def detect_faces(self, frame) -> list[dict]:
+        """Faces sorted by score, each with its box and eye centres (pixels)."""
         h, w = frame.shape[:2]
         self.detector.setInputSize((w, h))
         _, faces = self.detector.detect(frame)
         if faces is None:
             return []
-        # Each row: x, y, w, h, 5 landmark (x, y) pairs, then the score at index 14.
-        return sorted((float(f[14]) for f in faces), reverse=True)
+        # Each row: x, y, w, h, 5 landmark (x, y) pairs (right eye, left eye,
+        # nose, mouth corners), then the score at index 14.
+        results = [
+            {
+                "score": float(f[14]),
+                "box": tuple(int(v) for v in f[0:4]),
+                "eyes": [(int(f[4]), int(f[5])), (int(f[6]), int(f[7]))],
+            }
+            for f in faces
+        ]
+        return sorted(results, key=lambda r: r["score"], reverse=True)
+
+    def detect(self, frame) -> list[float]:
+        return [f["score"] for f in self.detect_faces(frame)]
 
 
 class FrameClassifier:
