@@ -1,12 +1,38 @@
 import threading
+from pathlib import Path
 
 import cv2
 import torch
 from torchvision.models import MobileNet_V3_Large_Weights, mobilenet_v3_large
 
 
+FACE_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "face_detection_yunet_2023mar.onnx"
+
+
+class FaceDetector:
+    """OpenCV YuNet face detector. Returns one confidence score per detected face."""
+
+    def __init__(self, model_path: Path = FACE_MODEL_PATH, score_threshold: float = 0.8):
+        if not model_path.exists():
+            raise FileNotFoundError(f"Face model not found: {model_path}")
+        self.detector = cv2.FaceDetectorYN.create(
+            str(model_path), "", (320, 320), score_threshold=score_threshold
+        )
+
+    def detect(self, frame) -> list[float]:
+        h, w = frame.shape[:2]
+        self.detector.setInputSize((w, h))
+        _, faces = self.detector.detect(frame)
+        if faces is None:
+            return []
+        # Each row: x, y, w, h, 5 landmark (x, y) pairs, then the score at index 14.
+        return sorted((float(f[14]) for f in faces), reverse=True)
+
+
 class FrameClassifier:
-    """ImageNet classifier (MobileNetV3-Large, pretrained) for OpenCV BGR frames.
+    """ImageNet classifier (MobileNetV3-Large, pretrained) for OpenCV BGR frames,
+    plus face detection. If faces are found, a "face" entry (best face score)
+    comes first in the results.
 
     Weights are downloaded by torchvision on first use and cached in ~/.cache/torch.
     """
@@ -17,6 +43,7 @@ class FrameClassifier:
         self.model = mobilenet_v3_large(weights=weights).eval().to(self.device)
         self.preprocess = weights.transforms()
         self.labels = weights.meta["categories"]
+        self.faces = FaceDetector()
 
     @torch.inference_mode()
     def classify(self, frame, top_k: int = 3) -> list[dict]:
@@ -25,10 +52,15 @@ class FrameClassifier:
         batch = self.preprocess(tensor).unsqueeze(0).to(self.device)
         probs = self.model(batch).softmax(dim=1)[0]
         scores, indices = probs.topk(top_k)
-        return [
+        results = [
             {"label": self.labels[i], "score": round(s, 4)}
             for s, i in zip(scores.tolist(), indices.tolist())
         ]
+        face_scores = self.faces.detect(frame)
+        if face_scores:
+            label = "face" if len(face_scores) == 1 else f"face (x{len(face_scores)})"
+            results.insert(0, {"label": label, "score": round(face_scores[0], 4)})
+        return results
 
 
 _classifier = None

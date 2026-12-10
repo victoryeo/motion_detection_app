@@ -41,3 +41,10 @@ Install PyTorch CPU wheels with:
     pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 
 Weights (~22 MB) download on first use to `~/.cache/torch/hub/checkpoints/`.
+
+## Face detection
+
+Classification also runs OpenCV's YuNet face detector
+(`models/face_detection_yunet_2023mar.onnx`, from opencv_zoo). When a face is found,
+a `face` entry (or `face (xN)` for N faces) with the best face score is placed first
+in `predictions`. Faces scoring below 0.8 are ignored.
