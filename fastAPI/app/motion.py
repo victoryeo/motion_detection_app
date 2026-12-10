@@ -3,6 +3,8 @@ import time
 
 import cv2
 
+from app.classifier import get_classifier
+
 
 class MotionDetector:
     """Background-subtraction motion detector, fed one frame at a time.
@@ -115,7 +117,6 @@ class LiveMotionMonitor:
                 raise RuntimeError("Live detection is already running")
             classifier = None
             if classify != "off":
-                from app.classifier import get_classifier
                 classifier = get_classifier()
             cap = cv2.VideoCapture(camera)
             if not cap.isOpened():
