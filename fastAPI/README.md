@@ -65,3 +65,10 @@ smoothed probability stays at 0.5 or higher for `smile_seconds` (default 1),
 `/live/events` sends a `smiling` event; `not_smiling` follows when it drops below
 0.35 or the face leaves the frame. Turn it off with `smile=false` on `/live/start`.
 The model runs once per frame and feeds both the anger and smile checks.
+
+## Image expression analysis
+
+    curl -F file=@photo.jpg http://127.0.0.1:8000/analyze-image
+
+Returns every face found with its box, the top expression and all 7 probabilities.
+Images up to 10 MB. Sample photos are in `../frontend/public/samples/` (see CREDITS.md).

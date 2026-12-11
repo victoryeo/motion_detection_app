@@ -105,3 +105,18 @@ export function detectMotion(file: File, minArea: number, sampleEvery: number) {
   const q = new URLSearchParams({ min_area: String(minArea), sample_every: String(sampleEvery) })
   return request<DetectResult>(`/detect-motion?${q}`, { method: 'POST', body: form })
 }
+
+export type FaceResult = {
+  box: Box
+  face_score: number
+  expression: Prediction
+  probabilities: Record<string, number>
+}
+
+export type ImageResult = { width: number; height: number; faces: FaceResult[] }
+
+export function analyzeImage(file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return request<ImageResult>('/analyze-image', { method: 'POST', body: form })
+}

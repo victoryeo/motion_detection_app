@@ -1,3 +1,4 @@
+import threading
 import time
 from pathlib import Path
 
@@ -109,3 +110,37 @@ def top_expression(probs: dict[str, float] | None) -> dict | None:
         return None
     label = max(probs, key=probs.get)
     return {"label": label, "score": round(probs[label], 4)}
+
+
+_image_models = None
+_image_lock = threading.Lock()
+
+
+def analyze_image(image) -> dict:
+    """Find every face in a still image and return its expression probabilities.
+
+    The face detector and model are loaded once and shared; the lock keeps
+    concurrent requests from using them at the same time (they are not thread-safe).
+    """
+    global _image_models
+    from app.classifier import FaceDetector  # avoids a circular import at load time
+
+    with _image_lock:
+        if _image_models is None:
+            _image_models = (FaceDetector(), ExpressionRecognizer())
+        face_detector, model = _image_models
+        faces = face_detector.detect_faces(image)
+        results = []
+        for f in faces:
+            probs = model.predict(image, f["landmarks"])
+            x, y, w, h = f["box"]
+            results.append({
+                "box": {"x": x, "y": y, "w": w, "h": h},
+                "face_score": round(f["score"], 4),
+                "expression": top_expression(probs),
+                "probabilities": {k: round(v, 4) for k, v in
+                                  sorted(probs.items(), key=lambda kv: kv[1], reverse=True)},
+            })
+
+    h, w = image.shape[:2]
+    return {"width": w, "height": h, "faces": results}

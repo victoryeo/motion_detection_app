@@ -5,9 +5,12 @@ import tempfile
 from contextlib import asynccontextmanager
 from typing import Literal
 
+import cv2
+import numpy as np
 from fastapi import FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
+from app.emotion import analyze_image
 from app.motion import LiveMotionMonitor, detect_motion
 
 monitor = LiveMotionMonitor()
@@ -49,6 +52,22 @@ async def detect_motion_endpoint(
         raise HTTPException(status_code=400, detail=str(e))
     finally:
         os.unlink(path)
+
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+@app.post("/analyze-image")
+async def analyze_image_endpoint(file: UploadFile = File(...)):
+    """Detect faces in an uploaded image and classify each face's expression."""
+    data = await file.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Image is larger than 10 MB")
+    image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise HTTPException(status_code=400, detail="Could not read image")
+    # Model work is CPU-bound; run it off the event loop.
+    return await asyncio.to_thread(analyze_image, image)
 
 
 @app.post("/live/start")
