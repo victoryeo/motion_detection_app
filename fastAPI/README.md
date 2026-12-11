@@ -48,3 +48,12 @@ Classification also runs OpenCV's YuNet face detector
 (`models/face_detection_yunet_2023mar.onnx`, from opencv_zoo). When a face is found,
 a `face` entry (or `face (xN)` for N faces) with the best face score is placed first
 in `predictions`. Faces scoring below 0.8 are ignored.
+
+## Anger detection
+
+Live detection also runs OpenCV Zoo's facial expression model
+(`models/facial_expression_recognition_mobilefacenet_2022july.onnx`, 7 classes:
+angry, disgust, fearful, happy, neutral, sad, surprised) on the main face in every frame.
+When the smoothed "angry" probability stays at 0.5 or higher for `angry_seconds`
+(default 1), `/live/events` sends an `angry` event; `calm` follows when it drops
+below 0.35 or the face leaves the frame. Turn it off with `anger=false` on `/live/start`.

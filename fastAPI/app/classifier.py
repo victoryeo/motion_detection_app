@@ -33,6 +33,7 @@ class FaceDetector:
                 "score": float(f[14]),
                 "box": tuple(int(v) for v in f[0:4]),
                 "eyes": [(int(f[4]), int(f[5])), (int(f[6]), int(f[7]))],
+                "landmarks": f[4:14].reshape(5, 2).astype("float32"),
             }
             for f in faces
         ]

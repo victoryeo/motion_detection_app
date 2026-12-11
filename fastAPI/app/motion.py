@@ -4,8 +4,9 @@ from collections import deque
 
 import cv2
 
-from app.classifier import get_classifier
+from app.classifier import FaceDetector, get_classifier
 from app.drowsiness import DrowsinessDetector
+from app.emotion import AngerDetector
 
 
 class MotionDetector:
@@ -81,7 +82,8 @@ class LiveMotionMonitor:
     motion detection on each one. Optionally classifies frames with a PyTorch
     model in a second thread so inference never stalls the camera loop.
     Optionally watches for a dozing person (eyes closed) on every frame and
-    publishes "drowsy" / "awake" events for server-sent events.
+    publishes "drowsy" / "awake" events for server-sent events, and for an
+    angry facial expression, publishing "angry" / "calm" events.
     Keeps the latest annotated JPEG and status."""
 
     def __init__(self):
@@ -105,6 +107,11 @@ class LiveMotionMonitor:
         self.drowsy = False
         self.eyes_open = None
         self.eyes_closed_s = 0.0
+        self.anger = None
+        self.angry_seconds = None
+        self.angry = False
+        self.angry_score = 0.0
+        self.expression = None
         self.error = None
         self.frame_count = 0
         self.motion = False
@@ -121,9 +128,11 @@ class LiveMotionMonitor:
 
     def start(self, camera: int = 0, min_area: int = 500, classify: str = "motion",
               classify_interval: float = 1.0, drowsiness: bool = True,
-              doze_seconds: float = 2.0) -> None:
+              doze_seconds: float = 2.0, anger: bool = True,
+              angry_seconds: float = 1.0) -> None:
         """classify: "off", "motion" (only frames with motion) or "always".
-        drowsiness: watch for closed eyes lasting `doze_seconds`."""
+        drowsiness: watch for closed eyes lasting `doze_seconds`.
+        anger: watch for an angry expression lasting `angry_seconds`."""
         if classify not in ("off", "motion", "always"):
             raise ValueError("classify must be 'off', 'motion' or 'always'")
         with self._lock:
@@ -133,6 +142,7 @@ class LiveMotionMonitor:
             if classify != "off":
                 classifier = get_classifier()
             drowsy_detector = DrowsinessDetector(doze_seconds) if drowsiness else None
+            anger_detector = AngerDetector(angry_seconds) if anger else None
             cap = cv2.VideoCapture(camera)
             if not cap.isOpened():
                 raise ValueError(f"Could not open camera {camera}")
@@ -143,10 +153,13 @@ class LiveMotionMonitor:
             self.classify_interval = classify_interval
             self.drowsiness = drowsiness
             self.doze_seconds = doze_seconds
+            self.anger = anger
+            self.angry_seconds = angry_seconds
             self._stop.clear()
             self._cls_wake.clear()
             self._thread = threading.Thread(
-                target=self._run, args=(cap, MotionDetector(min_area), drowsy_detector),
+                target=self._run,
+                args=(cap, MotionDetector(min_area), drowsy_detector, anger_detector),
                 daemon=True,
             )
             self._thread.start()
@@ -168,6 +181,9 @@ class LiveMotionMonitor:
         if self.drowsy:
             self.drowsy = False
             self._emit("awake", reason="stopped")
+        if self.angry:
+            self.angry = False
+            self._emit("calm", reason="stopped")
 
     def _emit(self, kind: str, **data) -> None:
         with self._lock:
@@ -183,7 +199,9 @@ class LiveMotionMonitor:
         with self._lock:
             return self._event_seq
 
-    def _run(self, cap, detector: MotionDetector, drowsy_detector=None) -> None:
+    def _run(self, cap, detector: MotionDetector, drowsy_detector=None,
+             anger_detector=None) -> None:
+        face_detector = FaceDetector() if drowsy_detector or anger_detector else None
         try:
             while not self._stop.is_set():
                 ok, frame = cap.read()
@@ -196,9 +214,27 @@ class LiveMotionMonitor:
                         self._pending_frame = frame.copy()
                     self._cls_wake.set()
 
+                # Detect faces once per frame and share them between checks.
+                faces = []
+                if face_detector is not None and (drowsy_detector or anger_detector):
+                    try:
+                        faces = face_detector.detect_faces(frame)
+                    except Exception as e:
+                        self.error = f"Face detection failed: {e}"
+                        drowsy_detector = anger_detector = None
+
+                if anger_detector is not None:
+                    try:
+                        a = anger_detector.update(frame, faces)
+                    except Exception as e:  # keep the camera loop alive
+                        self.error = f"Anger check failed: {e}"
+                        anger_detector = None
+                    else:
+                        self._apply_anger(frame, a)
+
                 if drowsy_detector is not None:
                     try:
-                        d = drowsy_detector.update(frame)
+                        d = drowsy_detector.update(frame, faces=faces)
                     except Exception as e:  # keep the camera loop alive
                         self.error = f"Drowsiness check failed: {e}"
                         drowsy_detector = None
@@ -249,6 +285,28 @@ class LiveMotionMonitor:
             cv2.putText(frame, "DROWSY!", (w // 2 - 90, 50), cv2.FONT_HERSHEY_SIMPLEX,
                         1.4, (0, 0, 255), 3)
 
+    def _apply_anger(self, frame, a: dict) -> None:
+        """Record anger state, emit events on change, annotate the frame."""
+        with self._lock:
+            self.angry = a["angry"]
+            self.angry_score = a["angry_score"]
+            self.expression = a["expression"]
+        if a["changed"] == "angry":
+            self._emit("angry", angry_score=a["angry_score"])
+        elif a["changed"] == "calm":
+            self._emit("calm", reason="expression" if a["face"] else "no_face")
+
+        if a["face"] and a["expression"]:
+            x, y, w, h = a["face"]
+            colour = (0, 0, 255) if a["angry"] else (255, 200, 0)
+            cv2.rectangle(frame, (x, y), (x + w, y + h), colour, 2)
+            e = a["expression"]
+            cv2.putText(frame, f"{e['label']} {e['score']:.0%}", (x, max(20, y - 8)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, colour, 2)
+        if a["angry"]:
+            cv2.putText(frame, "ANGRY!", (frame.shape[1] // 2 - 75, 95),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 255), 3)
+
     def _run_classifier(self, classifier, interval: float) -> None:
         while not self._stop.is_set():
             self._cls_wake.wait()
@@ -284,6 +342,11 @@ class LiveMotionMonitor:
                 "drowsy": self.drowsy,
                 "eyes_open": self.eyes_open,
                 "eyes_closed_s": self.eyes_closed_s,
+                "anger": self.anger,
+                "angry_seconds": self.angry_seconds,
+                "angry": self.angry,
+                "angry_score": self.angry_score,
+                "expression": self.expression,
                 "frames_processed": self.frame_count,
                 "motion": self.motion,
                 "boxes": _box_dicts(self.boxes),

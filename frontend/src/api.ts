@@ -14,6 +14,11 @@ export type LiveStatus = {
   drowsiness: boolean | null
   doze_seconds: number | null
   drowsy: boolean
+  anger: boolean | null
+  angry_seconds: number | null
+  angry: boolean
+  angry_score: number
+  expression: Prediction | null
   eyes_open: boolean | null
   eyes_closed_s: number
   frames_processed: number
@@ -59,6 +64,8 @@ export function startLive(opts: {
   classifyInterval: number
   drowsiness: boolean
   dozeSeconds: number
+  anger: boolean
+  angrySeconds: number
 }) {
   const q = new URLSearchParams({
     camera: String(opts.camera),
@@ -67,16 +74,19 @@ export function startLive(opts: {
     classify_interval: String(opts.classifyInterval),
     drowsiness: String(opts.drowsiness),
     doze_seconds: String(opts.dozeSeconds),
+    anger: String(opts.anger),
+    angry_seconds: String(opts.angrySeconds),
   })
   return request<LiveStatus>(`/live/start?${q}`, { method: 'POST' })
 }
 
 export const stopLive = () => request<LiveStatus>('/live/stop', { method: 'POST' })
 
-// Server-sent events: "state" on connect, then "drowsy" / "awake".
+// Server-sent events: "state" on connect, then "drowsy" / "awake" and "angry" / "calm".
 export const liveEventsUrl = `${API}/live/events`
 
 export type DrowsyEvent = { id: number; type: 'drowsy'; time: number; eyes_closed_s: number }
+export type AngryEvent = { id: number; type: 'angry'; time: number; angry_score: number }
 
 export const liveStreamUrl = (nonce: number) => `${API}/live/stream?n=${nonce}`
 

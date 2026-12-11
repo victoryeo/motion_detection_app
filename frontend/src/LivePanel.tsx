@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   type ClassifyMode,
   type LiveStatus,
+  type AngryEvent,
   type DrowsyEvent,
   getLiveStatus,
   liveEventsUrl,
@@ -25,9 +26,13 @@ export default function LivePanel() {
   const [classifyInterval, setClassifyInterval] = useState(1)
   const [drowsiness, setDrowsiness] = useState(true)
   const [dozeSeconds, setDozeSeconds] = useState(2)
+  const [anger, setAnger] = useState(true)
+  const [angrySeconds, setAngrySeconds] = useState(1)
 
   // Set by server-sent "drowsy" events, cleared by "awake".
   const [drowsySince, setDrowsySince] = useState<number | null>(null)
+  // Set by server-sent "angry" events, cleared by "calm".
+  const [angrySince, setAngrySince] = useState<number | null>(null)
   const [sseConnected, setSseConnected] = useState(false)
 
   const running = status?.running ?? false
@@ -48,6 +53,8 @@ export default function LivePanel() {
             if (s.classify_interval != null) setClassifyInterval(s.classify_interval)
             if (s.drowsiness != null) setDrowsiness(s.drowsiness)
             if (s.doze_seconds != null) setDozeSeconds(s.doze_seconds)
+            if (s.anger != null) setAnger(s.anger)
+            if (s.angry_seconds != null) setAngrySeconds(s.angry_seconds)
           }
         })
         .catch((e: Error) => !cancelled && setError(e.message))
@@ -66,25 +73,34 @@ export default function LivePanel() {
     es.onopen = () => setSseConnected(true)
     es.onerror = () => setSseConnected(false)
     es.addEventListener('state', (e) => {
-      const s = JSON.parse((e as MessageEvent).data) as { drowsy: boolean }
+      const s = JSON.parse((e as MessageEvent).data) as { drowsy: boolean; angry: boolean }
       setDrowsySince(s.drowsy ? Date.now() / 1000 : null)
+      setAngrySince(s.angry ? Date.now() / 1000 : null)
     })
     es.addEventListener('drowsy', (e) => {
       const ev = JSON.parse((e as MessageEvent).data) as DrowsyEvent
       setDrowsySince(ev.time - ev.eyes_closed_s)
     })
     es.addEventListener('awake', () => setDrowsySince(null))
+    es.addEventListener('angry', (e) => {
+      const ev = JSON.parse((e as MessageEvent).data) as AngryEvent
+      setAngrySince(ev.time)
+    })
+    es.addEventListener('calm', () => setAngrySince(null))
     return () => es.close()
   }, [])
 
   const showDrowsy = running && drowsySince != null
+  const showAngry = running && angrySince != null
 
   async function onStart() {
     setBusy(true)
     setError(null)
     try {
       setStatus(
-        await startLive({ camera, minArea, classify, classifyInterval, drowsiness, dozeSeconds }),
+        await startLive({
+          camera, minArea, classify, classifyInterval, drowsiness, dozeSeconds, anger, angrySeconds,
+        }),
       )
       setStreamNonce(Date.now())
     } catch (e) {
@@ -136,6 +152,7 @@ export default function LivePanel() {
             disabled={running || classify === 'off'}
             onChange={(e) => setClassifyInterval(Number(e.target.value))} />
         </label>
+        <div className="row-break" />
         <label className="check">
           <input type="checkbox" checked={drowsiness} disabled={running}
             onChange={(e) => setDrowsiness(e.target.checked)} />
@@ -146,6 +163,17 @@ export default function LivePanel() {
           <input type="number" min={0.5} step={0.5} value={dozeSeconds}
             disabled={running || !drowsiness}
             onChange={(e) => setDozeSeconds(Number(e.target.value))} />
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={anger} disabled={running}
+            onChange={(e) => setAnger(e.target.checked)} />
+          Anger warning
+        </label>
+        <label>
+          Angry after (s)
+          <input type="number" min={0.5} step={0.5} value={angrySeconds}
+            disabled={running || !anger}
+            onChange={(e) => setAngrySeconds(Number(e.target.value))} />
         </label>
         {running ? (
           <button onClick={onStop} disabled={busy}>Stop</button>
@@ -163,6 +191,13 @@ export default function LivePanel() {
           {drowsySince != null &&
             ` (eyes closed since ${new Date(drowsySince * 1000).toLocaleTimeString()})`}
           .
+        </div>
+      )}
+
+      {showAngry && (
+        <div className="angry-alert" role="alert">
+          <strong>⚠ Anger detected!</strong> The person looks angry
+          {angrySince != null && ` (since ${new Date(angrySince * 1000).toLocaleTimeString()})`}.
         </div>
       )}
 
@@ -188,6 +223,14 @@ export default function LivePanel() {
                 : status.eyes_open
                   ? 'open'
                   : `closed ${status.eyes_closed_s.toFixed(1)}s`}
+            </span>
+          )}
+          {status.anger && (
+            <span>
+              Expression:{' '}
+              {status.expression
+                ? `${status.expression.label} ${(status.expression.score * 100).toFixed(0)}%`
+                : 'no face'}
             </span>
           )}
           {!sseConnected && <span className="error-text">Event stream disconnected</span>}

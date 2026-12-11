@@ -47,11 +47,13 @@ class DrowsinessDetector:
                                                   minSize=(20, 20))
         return len(found) > 0, region
 
-    def update(self, frame, now: float | None = None) -> dict:
+    def update(self, frame, now: float | None = None, faces: list[dict] | None = None) -> dict:
         """Process one frame. Returns the current state plus `changed` (None,
-        "drowsy" or "awake") when the dozing state flips on this frame."""
+        "drowsy" or "awake") when the dozing state flips on this frame.
+        Pass `faces` from FaceDetector.detect_faces to skip detecting them again."""
         now = time.time() if now is None else now
-        faces = self.faces.detect_faces(frame)
+        if faces is None:
+            faces = self.faces.detect_faces(frame)
         changed = None
         eye_regions = []
 
