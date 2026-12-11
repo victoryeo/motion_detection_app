@@ -18,6 +18,10 @@ export type LiveStatus = {
   angry_seconds: number | null
   angry: boolean
   angry_score: number
+  smile: boolean | null
+  smile_seconds: number | null
+  smiling: boolean
+  smile_score: number
   expression: Prediction | null
   eyes_open: boolean | null
   eyes_closed_s: number
@@ -66,6 +70,8 @@ export function startLive(opts: {
   dozeSeconds: number
   anger: boolean
   angrySeconds: number
+  smile: boolean
+  smileSeconds: number
 }) {
   const q = new URLSearchParams({
     camera: String(opts.camera),
@@ -76,13 +82,16 @@ export function startLive(opts: {
     doze_seconds: String(opts.dozeSeconds),
     anger: String(opts.anger),
     angry_seconds: String(opts.angrySeconds),
+    smile: String(opts.smile),
+    smile_seconds: String(opts.smileSeconds),
   })
   return request<LiveStatus>(`/live/start?${q}`, { method: 'POST' })
 }
 
 export const stopLive = () => request<LiveStatus>('/live/stop', { method: 'POST' })
 
-// Server-sent events: "state" on connect, then "drowsy" / "awake" and "angry" / "calm".
+// Server-sent events: "state" on connect, then "drowsy" / "awake", "angry" / "calm"
+// and "smiling" / "not_smiling".
 export const liveEventsUrl = `${API}/live/events`
 
 export type DrowsyEvent = { id: number; type: 'drowsy'; time: number; eyes_closed_s: number }

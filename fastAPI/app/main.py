@@ -69,12 +69,17 @@ def live_start(
     angry_seconds: float = Query(
         1.0, gt=0.0, description="Seconds of an angry expression before an angry event"
     ),
+    smile: bool = Query(True, description="Notify when the person smiles"),
+    smile_seconds: float = Query(
+        1.0, gt=0.0, description="Seconds of smiling before a smiling event"
+    ),
 ):
     try:
         monitor.start(camera=camera, min_area=min_area, classify=classify,
                       classify_interval=classify_interval, drowsiness=drowsiness,
                       doze_seconds=doze_seconds, anger=anger,
-                      angry_seconds=angry_seconds)
+                      angry_seconds=angry_seconds, smile=smile,
+                      smile_seconds=smile_seconds)
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
@@ -114,9 +119,10 @@ async def live_stream():
 @app.get("/live/events")
 async def live_events(request: Request, last_event_id: int | None = Header(None)):
     """Server-sent events: "drowsy" when the person dozes off, "awake" when it ends,
-    "angry" when the person looks angry, "calm" when that ends.
+    "angry" when the person looks angry, "calm" when that ends,
+    "smiling" when the person smiles, "not_smiling" when that ends.
 
-    A "state" event with the current drowsy and angry flags is sent first. Browsers resend
+    A "state" event with the current drowsy, angry and smiling flags is sent first. Browsers resend
     Last-Event-ID on reconnect, so missed events are replayed.
     """
 
@@ -127,6 +133,7 @@ async def live_events(request: Request, last_event_id: int | None = Header(None)
             "running": status["running"],
             "drowsy": status["drowsy"],
             "angry": status["angry"],
+            "smiling": status["smiling"],
         })
         idle = 0.0
         while not await request.is_disconnected():

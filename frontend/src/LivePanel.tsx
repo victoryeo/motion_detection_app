@@ -28,11 +28,15 @@ export default function LivePanel() {
   const [dozeSeconds, setDozeSeconds] = useState(2)
   const [anger, setAnger] = useState(true)
   const [angrySeconds, setAngrySeconds] = useState(1)
+  const [smile, setSmile] = useState(true)
+  const [smileSeconds, setSmileSeconds] = useState(1)
 
   // Set by server-sent "drowsy" events, cleared by "awake".
   const [drowsySince, setDrowsySince] = useState<number | null>(null)
   // Set by server-sent "angry" events, cleared by "calm".
   const [angrySince, setAngrySince] = useState<number | null>(null)
+  // Set by server-sent "smiling" events, cleared by "not_smiling".
+  const [smilingSince, setSmilingSince] = useState<number | null>(null)
   const [sseConnected, setSseConnected] = useState(false)
 
   const running = status?.running ?? false
@@ -55,6 +59,8 @@ export default function LivePanel() {
             if (s.doze_seconds != null) setDozeSeconds(s.doze_seconds)
             if (s.anger != null) setAnger(s.anger)
             if (s.angry_seconds != null) setAngrySeconds(s.angry_seconds)
+            if (s.smile != null) setSmile(s.smile)
+            if (s.smile_seconds != null) setSmileSeconds(s.smile_seconds)
           }
         })
         .catch((e: Error) => !cancelled && setError(e.message))
@@ -73,9 +79,14 @@ export default function LivePanel() {
     es.onopen = () => setSseConnected(true)
     es.onerror = () => setSseConnected(false)
     es.addEventListener('state', (e) => {
-      const s = JSON.parse((e as MessageEvent).data) as { drowsy: boolean; angry: boolean }
+      const s = JSON.parse((e as MessageEvent).data) as {
+        drowsy: boolean
+        angry: boolean
+        smiling: boolean
+      }
       setDrowsySince(s.drowsy ? Date.now() / 1000 : null)
       setAngrySince(s.angry ? Date.now() / 1000 : null)
+      setSmilingSince(s.smiling ? Date.now() / 1000 : null)
     })
     es.addEventListener('drowsy', (e) => {
       const ev = JSON.parse((e as MessageEvent).data) as DrowsyEvent
@@ -87,11 +98,17 @@ export default function LivePanel() {
       setAngrySince(ev.time)
     })
     es.addEventListener('calm', () => setAngrySince(null))
+    es.addEventListener('smiling', (e) => {
+      const ev = JSON.parse((e as MessageEvent).data) as { time: number }
+      setSmilingSince(ev.time)
+    })
+    es.addEventListener('not_smiling', () => setSmilingSince(null))
     return () => es.close()
   }, [])
 
   const showDrowsy = running && drowsySince != null
   const showAngry = running && angrySince != null
+  const showSmiling = running && smilingSince != null
 
   async function onStart() {
     setBusy(true)
@@ -100,6 +117,7 @@ export default function LivePanel() {
       setStatus(
         await startLive({
           camera, minArea, classify, classifyInterval, drowsiness, dozeSeconds, anger, angrySeconds,
+          smile, smileSeconds,
         }),
       )
       setStreamNonce(Date.now())
@@ -175,6 +193,17 @@ export default function LivePanel() {
             disabled={running || !anger}
             onChange={(e) => setAngrySeconds(Number(e.target.value))} />
         </label>
+        <label className="check">
+          <input type="checkbox" checked={smile} disabled={running}
+            onChange={(e) => setSmile(e.target.checked)} />
+          Smile notice
+        </label>
+        <label>
+          Smile after (s)
+          <input type="number" min={0.5} step={0.5} value={smileSeconds}
+            disabled={running || !smile}
+            onChange={(e) => setSmileSeconds(Number(e.target.value))} />
+        </label>
         {running ? (
           <button onClick={onStop} disabled={busy}>Stop</button>
         ) : (
@@ -198,6 +227,13 @@ export default function LivePanel() {
         <div className="angry-alert" role="alert">
           <strong>⚠ Anger detected!</strong> The person looks angry
           {angrySince != null && ` (since ${new Date(angrySince * 1000).toLocaleTimeString()})`}.
+        </div>
+      )}
+
+      {showSmiling && (
+        <div className="smile-alert" role="status">
+          <strong>😊 Smile detected!</strong> The person is smiling
+          {smilingSince != null && ` (since ${new Date(smilingSince * 1000).toLocaleTimeString()})`}.
         </div>
       )}
 

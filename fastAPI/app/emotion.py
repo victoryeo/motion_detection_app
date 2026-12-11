@@ -53,64 +53,59 @@ class ExpressionRecognizer:
         return {name: float(p) for name, p in zip(EXPRESSIONS, probs)}
 
 
-class AngerDetector:
-    """Flags a person as angry when the smoothed "angry" probability stays at or
-    above `threshold` for `angry_seconds`. The flag clears once the smoothed
-    probability falls below `threshold * 0.7` (hysteresis stops flicker) or the
-    face leaves the frame.
+class ExpressionWatcher:
+    """Flags when the smoothed probability of one expression (e.g. "angry" or
+    "happy") stays at or above `threshold` for `hold_seconds`. The flag clears
+    once the smoothed probability falls below `threshold * 0.7` (hysteresis stops
+    flicker) or the face leaves the frame.
 
-    Takes faces already found by YuNet, so face detection is not repeated.
+    Takes the expression probabilities from ExpressionRecognizer, so several
+    watchers can share one model run per frame.
     """
 
-    def __init__(self, angry_seconds: float = 1.0, threshold: float = 0.5,
+    def __init__(self, target: str, hold_seconds: float = 1.0, threshold: float = 0.5,
                  smoothing: float = 0.3):
-        self.angry_seconds = angry_seconds
+        if target not in EXPRESSIONS:
+            raise ValueError(f"Unknown expression: {target}")
+        self.target = target
+        self.hold_seconds = hold_seconds
         self.threshold = threshold
         self.smoothing = smoothing  # weight of the newest frame in the moving average
-        self.model = ExpressionRecognizer()
-        self.angry = False
-        self.expression = None  # {"label": ..., "score": ...} for the latest frame
-        self.angry_score = 0.0  # smoothed probability
+        self.active = False
+        self.score = 0.0  # smoothed probability of `target`
         self._above_since = None
 
-    def _reset(self) -> None:
-        self.expression = None
-        self.angry_score = 0.0
-        self._above_since = None
-
-    def update(self, frame, faces: list[dict], now: float | None = None) -> dict:
-        """Process one frame. `changed` is None, "angry" or "calm"."""
+    def update(self, probs: dict[str, float] | None, now: float | None = None) -> dict:
+        """`probs` is None when no face is visible. `changed` is None, "start" or "end"."""
         now = time.time() if now is None else now
         changed = None
 
-        if not faces:
-            self._reset()
-            if self.angry:
-                self.angry = False
-                changed = "calm"
+        if probs is None:
+            self.score = 0.0
+            self._above_since = None
+            if self.active:
+                self.active = False
+                changed = "end"
         else:
-            probs = self.model.predict(frame, faces[0]["landmarks"])
-            label = max(probs, key=probs.get)
-            self.expression = {"label": label, "score": round(probs[label], 4)}
             a = self.smoothing
-            self.angry_score = a * probs["angry"] + (1 - a) * self.angry_score
-
-            if self.angry_score >= self.threshold:
+            self.score = a * probs[self.target] + (1 - a) * self.score
+            if self.score >= self.threshold:
                 if self._above_since is None:
                     self._above_since = now
-                if not self.angry and now - self._above_since >= self.angry_seconds:
-                    self.angry = True
-                    changed = "angry"
+                if not self.active and now - self._above_since >= self.hold_seconds:
+                    self.active = True
+                    changed = "start"
             else:
                 self._above_since = None
-                if self.angry and self.angry_score < self.threshold * 0.7:
-                    self.angry = False
-                    changed = "calm"
+                if self.active and self.score < self.threshold * 0.7:
+                    self.active = False
+                    changed = "end"
 
-        return {
-            "changed": changed,
-            "angry": self.angry,
-            "angry_score": round(self.angry_score, 4),
-            "expression": self.expression,
-            "face": faces[0]["box"] if faces else None,
-        }
+        return {"changed": changed, "active": self.active, "score": round(self.score, 4)}
+
+
+def top_expression(probs: dict[str, float] | None) -> dict | None:
+    if probs is None:
+        return None
+    label = max(probs, key=probs.get)
+    return {"label": label, "score": round(probs[label], 4)}

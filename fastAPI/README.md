@@ -57,3 +57,11 @@ angry, disgust, fearful, happy, neutral, sad, surprised) on the main face in eve
 When the smoothed "angry" probability stays at 0.5 or higher for `angry_seconds`
 (default 1), `/live/events` sends an `angry` event; `calm` follows when it drops
 below 0.35 or the face leaves the frame. Turn it off with `anger=false` on `/live/start`.
+
+## Smile detection
+
+The same expression model also watches for a smile (its "happy" class). When the
+smoothed probability stays at 0.5 or higher for `smile_seconds` (default 1),
+`/live/events` sends a `smiling` event; `not_smiling` follows when it drops below
+0.35 or the face leaves the frame. Turn it off with `smile=false` on `/live/start`.
+The model runs once per frame and feeds both the anger and smile checks.
